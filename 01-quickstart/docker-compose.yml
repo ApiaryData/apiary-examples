@@ -1,0 +1,74 @@
+# ============================================================
+# Example 01 — Quickstart
+# Runs a single Apiary node on Pi3-class resources writing to
+# S3 (MinIO). Demonstrates namespace creation, data writes,
+# SQL queries, and monitoring.
+#
+# Usage:
+#   docker compose up
+#   docker compose down -v
+# ============================================================
+
+services:
+  # S3-compatible object storage
+  minio:
+    image: minio/minio:latest
+    container_name: quickstart-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # One-shot: create the bucket
+  minio-setup:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      /usr/bin/mc config host add myminio http://minio:9000 minioadmin minioadmin;
+      /usr/bin/mc mb myminio/apiary --ignore-existing;
+      exit 0;
+      "
+    restart: "no"
+
+  # Apiary example — Pi3 resource constraints
+  apiary-example:
+    image: ${APIARY_IMAGE:-apiary:latest}
+    container_name: quickstart-apiary
+    command: ["python3", "/examples/quickstart.py"]
+    depends_on:
+      minio-setup:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_ENDPOINT_URL: http://minio:9000
+      APIARY_STORAGE_URL: s3://apiary/quickstart
+      APIARY_NAME: quickstart
+      RUST_LOG: warn
+    volumes:
+      - ./scripts:/examples:ro
+    # Pi 3 constraints: 4 cores @ ~50% perf, 512MB RAM
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 512M
+        reservations:
+          cpus: '1.0'
+          memory: 256M
+
+volumes:
+  minio-data:
